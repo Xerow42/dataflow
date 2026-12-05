@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import requests
@@ -62,8 +62,8 @@ def fetch_daily_weather(
             resp = session.get(config.OPEN_METEO_ARCHIVE_URL, params=params, timeout=timeout)
             resp.raise_for_status()
             payload = resp.json()
-            if "daily" not in payload:
-                raise IngestionError(f"Unexpected response shape: missing 'daily' key: {payload}")
+            if not isinstance(payload, dict) or not isinstance(payload.get("daily"), dict):
+                raise IngestionError("Unexpected response shape: missing or invalid 'daily' object")
 
             path = _raw_snapshot_path(location.city_name, start_date, end_date)
             with open(path, "w", encoding="utf-8") as f:
@@ -112,21 +112,21 @@ def ingest_all(locations, start_date: str, end_date: str) -> dict:
     """
     results = {}
     errors = {}
-    session = requests.Session()
-    for loc in locations:
-        try:
-            fetch_daily_weather(loc, start_date, end_date, session=session)
-            results[loc.city_name] = _raw_snapshot_path(loc.city_name, start_date, end_date)
-        except IngestionError as exc:
-            errors[loc.city_name] = str(exc)
-            logger.error("Ingestion failed for %s: %s", loc.city_name, exc)
+    with requests.Session() as session:
+        for loc in locations:
+            try:
+                fetch_daily_weather(loc, start_date, end_date, session=session)
+                results[loc.city_name] = _raw_snapshot_path(loc.city_name, start_date, end_date)
+            except IngestionError as exc:
+                errors[loc.city_name] = str(exc)
+                logger.error("Ingestion failed for %s: %s", loc.city_name, exc)
     return {"results": results, "errors": errors}
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     today = date.today()
-    start = today.replace(year=today.year - 1).isoformat()
+    start = (today - timedelta(days=365)).isoformat()
     end = today.isoformat()
     summary = ingest_all(config.LOCATIONS, start, end)
     print(json.dumps(summary, indent=2))
